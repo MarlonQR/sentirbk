@@ -1,9 +1,10 @@
-Prueba de integración SENTIR - 2026-11-26T00:34:57Z
+Prueba de integración SENTIR - 2026-12-01T01:45:45Z
 Identidad:  http://127.0.0.1:8001
 Asistencia: http://127.0.0.1:8002
 Personas:   http://127.0.0.1:8003
 Recursos:   http://127.0.0.1:8004
-Ejecución:  9045da58
+Alertas:    http://127.0.0.1:8005
+Ejecución:  f26174e3
 
 1. Los servicios responden
   [OK]    Identidad responde
@@ -15,6 +16,7 @@ Ejecución:  9045da58
   [OK]    Diego Pacheco inicia sesión (el correo no distingue mayúsculas)
   [OK]    Se registra al operador Laura Sanjuán
   [OK]    Laura Sanjuán inicia sesión (el correo no distingue mayúsculas)
+  [OK]    Diego se conecta al canal en tiempo real
   [OK]    Un correo repetido da 409 CORREO_YA_REGISTRADO
   [OK]    Un operador no puede crear operadores (403)
   [OK]    El administrador lista operadores
@@ -155,8 +157,22 @@ Ejecución:  9045da58
   [OK]    Finalizar otra vez: 409 ASIGNACION_FINALIZADA
   [OK]    Con la emergencia atendida ya no se asigna: 409
 
-14. Eventos publicados en Alertas
-  [OK]    Llegaron eventos con la clave de servicio
+14. Alertas: canal, dispositivos y publicación
+  [OK]    Alertas responde
+  [OK]    Token falso: el canal cierra con 4401
+  [OK]    Mensaje que no es JSON: 4401
+  [OK]    Un ciudadano no entra al canal: 4403
+  [OK]    Sin mensaje en 5 segundos, el canal se cierra: 4401
+  [OK]    ping recibe pong
+  [OK]    El operador registra su celular para push: 201
+  [OK]    Un ciudadano no registra celulares: 403
+  [OK]    Al cerrar sesión borra su celular: 204
+  [OK]    Borrarlo otra vez: 404
+  [OK]    Publicar sin clave de servicio: 401
+  [OK]    Un evento que no está en el contrato: 422
+
+15. Eventos de esta corrida
+  [OK]    Los eventos llegaron por WebSocket, cada uno con su id_evento
   [OK]    Un solicitud.creada por cada solicitud nueva (8), sin repetir el reenvío
   [OK]    El evento no lleva datos personales
   [OK]    Cambios de estado publicados, en orden
@@ -164,4 +180,4 @@ Ejecución:  9045da58
   [OK]    Recursos publica apoyo.solicitado (2)
   [OK]    Recursos publica apoyo.actualizado (4)
 
-Resultado: 129 verificaciones aprobadas, 0 fallidas.
+Resultado: 142 verificaciones aprobadas, 0 fallidas.

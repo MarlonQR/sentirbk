@@ -3,8 +3,9 @@ Simulador de la app del ciudadano de SENTIR (versión mínima).
 
 El equipo de Tópicos construye solo la app del operador, así que los reportes
 de emergencia los genera este script (hallazgo H13). Hace lo mismo que haría
-la app del ciudadano y siempre por la API: registra un ciudadano en Identidad y
-envía su solicitud a Asistencia. No necesita la contraseña del administrador
+la app del ciudadano y siempre por la API: registra un ciudadano en Identidad,
+acepta la autorización de datos de salud y guarda su perfil médico en Personas,
+y envía su solicitud a Asistencia. No necesita la contraseña del administrador
 ni acceso a la base de datos.
 
 Uso en PowerShell, desde la carpeta del proyecto:
@@ -12,6 +13,7 @@ Uso en PowerShell, desde la carpeta del proyecto:
     python simulador/simular.py
     python simulador/simular.py --cantidad 5
     python simulador/simular.py --intervalo 60      (un reporte por minuto)
+    python simulador/simular.py --sin-perfiles      (sin perfil médico)
 
 Por defecto apunta a producción. Para probar en local:
 
@@ -29,6 +31,17 @@ import requests
 
 IDENTIDAD = "https://sentirbk.vercel.app"
 ASISTENCIA = "https://sentirbk-y7ar.vercel.app"
+PERSONAS = "https://sentirbk-ol4u.vercel.app"
+VERSION_AUTORIZACION = "2026-11-v1"
+
+# Datos médicos y contactos de ejemplo para los perfiles.
+SANGRE = ["O+", "O+", "O+", "A+", "A+", "B+", "O-", "AB+", "desconocido"]
+ALERGIAS = [[], [], ["Penicilina"], ["Polvo"], ["Penicilina", "Polvo"], ["Ibuprofeno"], ["Mariscos"], ["Látex"]]
+CONDICIONES = [[], [], ["Asma bronquial"], ["Hipertensión"], ["Diabetes tipo 2"], ["Epilepsia"], ["Hipertensión", "Diabetes tipo 2"]]
+MEDICAMENTOS = {"Asma bronquial": "Salbutamol", "Hipertensión": "Losartán 50 mg", "Diabetes tipo 2": "Metformina 850 mg",
+                "Epilepsia": "Ácido valproico 500 mg"}
+CONTACTOS = [("Carmen Ropero", "Madre"), ("Luis Carrascal", "Padre"), ("Diana Pabón", "Hermana"),
+             ("Óscar Jaimes", "Esposo"), ("Paola Duarte", "Hija"), ("Fabián Ortega", "Hermano")]
 
 # Reportes de ejemplo en Cúcuta. severidad None = la del tipo en el catálogo.
 REPORTES = [
@@ -56,8 +69,8 @@ NOMBRES = ["Yeimy Carrascal", "Andrés Ropero", "Natalia Ascanio", "Camilo Quint
            "Jhon Fredy Ortega", "Marta Lucía Pabón", "Wilmer Jaimes", "Sandra Milena Duarte", "Édgar Peñaranda"]
 
 
-def registrar_ciudadano(identidad: str, nombre: str) -> str:
-    """Crea un ciudadano de prueba y devuelve su token."""
+def registrar_ciudadano(identidad: str, nombre: str):
+    """Crea un ciudadano de prueba y devuelve su token y su documento."""
     for _ in range(3):
         documento = "10" + "".join(random.choices("0123456789", k=8))
         r = requests.post(f"{identidad}/v1/ciudadanos", timeout=40, json={
@@ -65,10 +78,35 @@ def registrar_ciudadano(identidad: str, nombre: str) -> str:
             "contrasena": secrets.token_urlsafe(12),
         })
         if r.status_code == 201:
-            return r.json()["token"]
+            return r.json()["token"], documento
         if r.status_code != 409:  # 409: documento repetido, se intenta con otro
             raise RuntimeError(f"Identidad respondió {r.status_code}: {r.text[:200]}")
     raise RuntimeError("No se pudo registrar el ciudadano después de 3 intentos.")
+
+
+def telefono() -> str:
+    return "+573" + random.choice(["00", "01", "02", "10", "12", "15", "17", "20", "23"]) + "".join(random.choices("0123456789", k=7))
+
+
+def crear_perfil(personas: str, token: str, nombre: str, documento: str):
+    """Acepta la autorización de datos de salud y guarda un perfil médico de ejemplo."""
+    auth = {"Authorization": f"Bearer {token}"}
+    r = requests.post(f"{personas}/v1/autorizaciones", headers=auth, timeout=40,
+                      json={"version_texto": VERSION_AUTORIZACION, "acepta": True})
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"Personas (autorización) respondió {r.status_code}: {r.text[:200]}")
+    condiciones = random.choice(CONDICIONES)
+    contactos = random.sample(CONTACTOS, k=random.choice([1, 1, 2]))
+    nacimiento = f"{random.randint(1955, 2004)}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
+    r = requests.put(f"{personas}/v1/perfiles/yo", headers=auth, timeout=40, json={
+        "nombre_completo": nombre, "tipo_documento": "CC", "numero_documento": documento,
+        "fecha_nacimiento": nacimiento, "telefono": telefono(), "tipo_sangre": random.choice(SANGRE),
+        "alergias": random.choice(ALERGIAS), "condiciones_cronicas": condiciones,
+        "medicamentos": [MEDICAMENTOS[c] for c in condiciones],
+        "contactos_emergencia": [{"nombre_completo": n, "telefono": telefono(), "parentesco": p} for n, p in contactos],
+    })
+    if r.status_code != 200:
+        raise RuntimeError(f"Personas (perfil) respondió {r.status_code}: {r.text[:200]}")
 
 
 def enviar_reporte(asistencia: str, token: str, reporte) -> dict:
@@ -99,11 +137,14 @@ def main():
     parser = argparse.ArgumentParser(description="Genera reportes de emergencia como lo haría la app del ciudadano.")
     parser.add_argument("--identidad", default=IDENTIDAD, help="URL del servicio de Identidad")
     parser.add_argument("--asistencia", default=ASISTENCIA, help="URL del servicio de Asistencia")
+    parser.add_argument("--personas", default=PERSONAS, help="URL del servicio de Personas")
+    parser.add_argument("--sin-perfiles", action="store_true", help="No crear perfiles médicos")
     parser.add_argument("--cantidad", type=int, default=len(REPORTES), help=f"Cuántos reportes enviar (máximo {len(REPORTES)})")
     parser.add_argument("--intervalo", type=float, default=0, help="Segundos de espera entre reportes (0 = todos seguidos)")
     args = parser.parse_args()
 
     identidad, asistencia = args.identidad.strip().rstrip("/"), args.asistencia.strip().rstrip("/")
+    personas = args.personas.strip().rstrip("/")
     reportes = random.sample(REPORTES, k=max(1, min(args.cantidad, len(REPORTES))))
     nombres = random.sample(NOMBRES, k=len(reportes))
 
@@ -111,7 +152,9 @@ def main():
     enviados = 0
     for i, (reporte, nombre) in enumerate(zip(reportes, nombres), start=1):
         try:
-            token = registrar_ciudadano(identidad, nombre)
+            token, documento = registrar_ciudadano(identidad, nombre)
+            if not args.sin_perfiles:
+                crear_perfil(personas, token, nombre, documento)
             sol = enviar_reporte(asistencia, token, reporte)
         except (RuntimeError, requests.RequestException) as error:
             print(f"  {i}. ERROR: {error}")

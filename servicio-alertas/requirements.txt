@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+websockets
+psycopg2-binary
+PyJWT
+requests
+google-auth

@@ -35,7 +35,23 @@ ADMIN_CONTRASENA = os.environ["ADMIN_CONTRASENA"].strip()
 CLAVE_SERVICIO = os.environ["CLAVE_SERVICIO"].strip()
 PERSONAS = (os.getenv("PERSONAS_URL", "").strip().rstrip("/")) or None
 RECURSOS = (os.getenv("RECURSOS_URL", "").strip().rstrip("/")) or None
+ALERTAS = (os.getenv("ALERTAS_URL", "").strip().rstrip("/")) or None
 PUERTO_EVENTOS = os.getenv("PUERTO_EVENTOS", "").strip() or None
+
+# Ids que crea esta corrida: en producción otros usuarios pueden generar eventos al mismo tiempo,
+# así que los conteos de eventos solo miran los de esta corrida.
+ids_corrida = set()
+_post_original = requests.post
+
+
+def _post_registrado(url, *args, **kwargs):
+    r = _post_original(url, *args, **kwargs)
+    if r.status_code == 201 and url in (f"{ASISTENCIA}/v1/solicitudes", f"{RECURSOS}/v1/solicitudes-apoyo"):
+        ids_corrida.add(r.json()["id"])
+    return r
+
+
+requests.post = _post_registrado
 EVIDENCIA = os.getenv("EVIDENCIA", "").strip() or None
 
 lineas = []
@@ -95,6 +111,7 @@ anotar(f"Identidad:  {IDENTIDAD}")
 anotar(f"Asistencia: {ASISTENCIA}")
 anotar(f"Personas:   {PERSONAS or '(no se prueba)'}")
 anotar(f"Recursos:   {RECURSOS or '(no se prueba)'}")
+anotar(f"Alertas:    {ALERTAS or '(no se prueba)'}")
 anotar(f"Ejecución:  {sufijo}")
 
 anotar("\n1. Los servicios responden")
@@ -118,6 +135,34 @@ for nombre in ("Diego Pacheco", "Laura Sanjuán"):
     verificar(f"{nombre} inicia sesión (el correo no distingue mayúsculas)", r.status_code == 200, r.text)
     operadores[nombre] = {"token": r.json()["token"], "id": r.json()["usuario"]["id"], "correo": correo}
 diego, laura = operadores["Diego Pacheco"], operadores["Laura Sanjuán"]
+
+eventos_ws, estado_ws = [], {}
+if ALERTAS:
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
+    url_ws = ALERTAS.replace("https://", "wss://").replace("http://", "ws://") + "/v1/canal"
+
+    def escuchar():
+        try:
+            with connect(url_ws, open_timeout=90) as ws:
+                ws.send(json.dumps({"tipo": "autenticar", "token": diego["token"]}))
+                estado_ws["saludo"] = json.loads(ws.recv(timeout=30))
+                while not estado_ws.get("fin"):
+                    try:
+                        mensaje = json.loads(ws.recv(timeout=1))
+                    except TimeoutError:
+                        continue
+                    if mensaje.get("tipo") == "evento":
+                        eventos_ws.append(mensaje)
+        except Exception as error:
+            estado_ws["error"] = repr(error)
+
+    threading.Thread(target=escuchar, daemon=True).start()
+    for _ in range(120):   # Render puede tardar en despertar
+        if "saludo" in estado_ws or "error" in estado_ws:
+            break
+        time.sleep(1)
+    verificar("Diego se conecta al canal en tiempo real", estado_ws.get("saludo") == {"tipo": "autenticado", "rol": "operador"}, estado_ws)
 
 r = requests.post(f"{IDENTIDAD}/v1/operadores", headers=auth(admin),
                   json={"nombre_completo": "Repetido", "correo": diego["correo"], "contrasena_temporal": "Turno-Seguro-1"})
@@ -531,11 +576,57 @@ if RECURSOS:
     for u in (cerca, lejos, taller):
         requests.patch(f"{RECURSOS}/v1/unidades/{u['id']}", headers=auth(admin), json={"estado": "fuera_servicio"})
 
-if PUERTO_EVENTOS:
-    anotar("\n14. Eventos publicados en Alertas")
-    time.sleep(1)
+if ALERTAS:
+    anotar("\n14. Alertas: canal, dispositivos y publicación")
+    r = requests.get(f"{ALERTAS}/", timeout=90)
+    verificar("Alertas responde", r.status_code == 200 and r.json()["servicio"] == "alertas", r.text)
+
+    def codigo_cierre(primer_mensaje):
+        with connect(url_ws, open_timeout=60) as ws:
+            if primer_mensaje is not None:
+                ws.send(primer_mensaje)
+            try:
+                ws.recv(timeout=15)
+            except ConnectionClosed as cierre:
+                return cierre.rcvd.code if cierre.rcvd else None
+        return None
+
+    verificar("Token falso: el canal cierra con 4401", codigo_cierre(json.dumps({"tipo": "autenticar", "token": "a.b.c"})) == 4401)
+    verificar("Mensaje que no es JSON: 4401", codigo_cierre("hola") == 4401)
+    verificar("Un ciudadano no entra al canal: 4403", codigo_cierre(json.dumps({"tipo": "autenticar", "token": yeimy["token"]})) == 4403)
+    verificar("Sin mensaje en 5 segundos, el canal se cierra: 4401", codigo_cierre(None) == 4401)
+    with connect(url_ws, open_timeout=60) as ws:
+        ws.send(json.dumps({"tipo": "autenticar", "token": diego["token"]}))
+        ws.recv(timeout=15)
+        ws.send(json.dumps({"tipo": "ping"}))
+        verificar("ping recibe pong", json.loads(ws.recv(timeout=15)) == {"tipo": "pong"})
+
+    token_fcm = f"prueba-{sufijo}-" + "x" * 40
+    r = requests.post(f"{ALERTAS}/v1/dispositivos", headers=auth(diego["token"]), json={"token_fcm": token_fcm, "plataforma": "android"})
+    verificar("El operador registra su celular para push: 201", r.status_code == 201, r.text)
+    r = requests.post(f"{ALERTAS}/v1/dispositivos", headers=auth(yeimy["token"]), json={"token_fcm": token_fcm})
+    verificar("Un ciudadano no registra celulares: 403", r.status_code == 403, r.text)
+    r = requests.delete(f"{ALERTAS}/v1/dispositivos/{token_fcm}", headers=auth(diego["token"]))
+    verificar("Al cerrar sesión borra su celular: 204", r.status_code == 204, r.text)
+    r = requests.delete(f"{ALERTAS}/v1/dispositivos/{token_fcm}", headers=auth(diego["token"]))
+    verificar("Borrarlo otra vez: 404", r.status_code == 404, r.text)
+    r = requests.post(f"{ALERTAS}/v1/interno/eventos", json={"nombre": "solicitud.creada", "datos": {}})
+    verificar("Publicar sin clave de servicio: 401", r.status_code == 401, r.text)
+    r = requests.post(f"{ALERTAS}/v1/interno/eventos", headers={"X-Clave-Servicio": CLAVE_SERVICIO}, json={"nombre": "inventado", "datos": {}})
+    verificar("Un evento que no está en el contrato: 422", r.status_code == 422, r.text)
+
+if ALERTAS or PUERTO_EVENTOS:
+    anotar("\n15. Eventos de esta corrida")
+    time.sleep(2)
+    estado_ws["fin"] = True
+    origen = eventos_ws if ALERTAS else eventos
+    eventos = [e for e in origen if (e.get("datos") or {}).get("id") in ids_corrida]
     nombres = [e["nombre"] for e in eventos]
-    verificar("Llegaron eventos con la clave de servicio", eventos and all(e["clave"] == CLAVE_SERVICIO for e in eventos))
+    if ALERTAS:
+        verificar("Los eventos llegaron por WebSocket, cada uno con su id_evento",
+                  eventos and all(e["tipo"] == "evento" for e in eventos) and len({e["id_evento"] for e in eventos}) == len(eventos))
+    else:
+        verificar("Llegaron eventos con la clave de servicio", eventos and all(e["clave"] == CLAVE_SERVICIO for e in eventos))
     creadas = [e for e in eventos if e["nombre"] == "solicitud.creada"]
     esperadas = 5 + creadas_extra
     verificar(f"Un solicitud.creada por cada solicitud nueva ({esperadas}), sin repetir el reenvío", len(creadas) == esperadas, nombres)
