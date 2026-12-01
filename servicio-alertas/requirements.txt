@@ -1,7 +1,7 @@
-fastapi
-uvicorn
-websockets
-psycopg2-binary
-PyJWT
-requests
-google-auth
+fastapi==0.165.0
+uvicorn==0.55.0
+websockets==17.4
+psycopg2-binary==2.9.13
+PyJWT==2.15.1
+requests==2.34.2
+google-auth==2.63.1

@@ -74,6 +74,17 @@ async def repartir(sobre: dict) -> int:
     return entregados
 
 
+async def rechazar(ws: WebSocket, cierre: int, codigo: str, mensaje: str):
+    """Avisa el motivo con un mensaje normal y después cierra.
+    El proxy de Render no reenvía el cierre que inicia el servidor; un mensaje de datos sí pasa.
+    La app decide con el mensaje, y el código de cierre queda como respaldo."""
+    try:
+        await ws.send_json({"tipo": "error", "codigo": codigo, "mensaje": mensaje})
+        await ws.close(code=cierre, reason=codigo)
+    except Exception:
+        pass
+
+
 def usuario_de_token(token: str) -> Usuario:
     try:
         datos = jwt.decode(token, llave_jwt(), algorithms=[ALGORITMO], options={"require": ["sub", "rol", "exp"]})
@@ -92,14 +103,19 @@ async def canal(ws: WebSocket):
         if mensaje.get("tipo") != "autenticar" or not mensaje.get("token"):
             raise ValueError("primer mensaje inválido")
         usuario = usuario_de_token(mensaje["token"])
-    except (asyncio.TimeoutError, ValueError, ErrorApi, AttributeError):
-        await ws.close(code=CIERRE_NO_AUTENTICADO, reason="Se esperaba {\"tipo\": \"autenticar\", \"token\": ...}")
+    except asyncio.TimeoutError:
+        await rechazar(ws, CIERRE_NO_AUTENTICADO, "NO_AUTENTICADO",
+                       "No llegó el token en los primeros 5 segundos.")
+        return
+    except (ValueError, ErrorApi, AttributeError):
+        await rechazar(ws, CIERRE_NO_AUTENTICADO, "NO_AUTENTICADO",
+                       "Se esperaba {\"tipo\": \"autenticar\", \"token\": ...} con un token válido.")
         return
     except WebSocketDisconnect:
         return
     # 2. Solo los operadores reciben avisos (H12): por aquí viajan ubicaciones de emergencias (H3).
     if usuario.rol != "operador":
-        await ws.close(code=CIERRE_ROL_NO_PERMITIDO, reason="El canal es solo para operadores")
+        await rechazar(ws, CIERRE_ROL_NO_PERMITIDO, "ROL_NO_PERMITIDO", "El canal es solo para operadores.")
         return
 
     conexiones[ws] = usuario

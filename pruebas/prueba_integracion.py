@@ -581,20 +581,23 @@ if ALERTAS:
     r = requests.get(f"{ALERTAS}/", timeout=90)
     verificar("Alertas responde", r.status_code == 200 and r.json()["servicio"] == "alertas", r.text)
 
-    def codigo_cierre(primer_mensaje):
+    def rechazo(primer_mensaje):
+        """Devuelve el código del mensaje de error del canal (o el código de cierre si solo llega eso)."""
         with connect(url_ws, open_timeout=60) as ws:
             if primer_mensaje is not None:
                 ws.send(primer_mensaje)
             try:
-                ws.recv(timeout=15)
+                mensaje = json.loads(ws.recv(timeout=15))
+                return mensaje.get("codigo") if mensaje.get("tipo") == "error" else mensaje
             except ConnectionClosed as cierre:
                 return cierre.rcvd.code if cierre.rcvd else None
-        return None
+            except TimeoutError:
+                return "sin respuesta"
 
-    verificar("Token falso: el canal cierra con 4401", codigo_cierre(json.dumps({"tipo": "autenticar", "token": "a.b.c"})) == 4401)
-    verificar("Mensaje que no es JSON: 4401", codigo_cierre("hola") == 4401)
-    verificar("Un ciudadano no entra al canal: 4403", codigo_cierre(json.dumps({"tipo": "autenticar", "token": yeimy["token"]})) == 4403)
-    verificar("Sin mensaje en 5 segundos, el canal se cierra: 4401", codigo_cierre(None) == 4401)
+    verificar("Token falso: error NO_AUTENTICADO", rechazo(json.dumps({"tipo": "autenticar", "token": "a.b.c"})) in ("NO_AUTENTICADO", 4401))
+    verificar("Mensaje que no es JSON: NO_AUTENTICADO", rechazo("hola") in ("NO_AUTENTICADO", 4401))
+    verificar("Un ciudadano no entra al canal: ROL_NO_PERMITIDO", rechazo(json.dumps({"tipo": "autenticar", "token": yeimy["token"]})) in ("ROL_NO_PERMITIDO", 4403))
+    verificar("Sin mensaje en 5 segundos: NO_AUTENTICADO", rechazo(None) in ("NO_AUTENTICADO", 4401))
     with connect(url_ws, open_timeout=60) as ws:
         ws.send(json.dumps({"tipo": "autenticar", "token": diego["token"]}))
         ws.recv(timeout=15)
