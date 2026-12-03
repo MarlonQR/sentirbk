@@ -44,7 +44,93 @@ def _respuesta_error(estado, codigo, mensaje, detalles=None, encabezados=None):
 _CODIGOS_HTTP = {404: "NO_ENCONTRADO", 405: "METODO_NO_PERMITIDO"}
 
 
+# ==================================================
+# Documentación de los errores en Swagger / OpenAPI
+# ==================================================
+
+_TEXTO_ERROR = {
+    "401": "Falta el token (o la clave de servicio) o no es válido.",
+    "403": "El rol del token no puede hacer esta operación, o falta una condición para permitirla.",
+    "404": "El recurso no existe.",
+    "409": "La operación choca con el estado actual de los datos.",
+    "422": "Los datos enviados no cumplen el contrato. `detalles` lista cada campo.",
+    "429": "Demasiadas peticiones. `Retry-After` dice cuántos segundos esperar.",
+    "503": "Otro servicio del que depende la operación no respondió.",
+}
+_SIN_409 = {"/v1/sesiones", "/v1/autorizaciones", "/v1/dispositivos", "/v1/interno/eventos",
+            "/v1/solicitudes/{id}/observaciones"}
+_CON_429 = {"/v1/sesiones", "/v1/solicitudes"}
+_CON_503 = {("get", "/v1/perfiles/{id_ciudadano}"), ("post", "/v1/asignaciones"), ("post", "/v1/solicitudes-apoyo"),
+            ("post", "/v1/solicitudes-apoyo/{id}/aceptaciones")}
+
+
+# Casos que no se deducen de la forma de la ruta.
+_ADICIONALES = {
+    ("delete", "/v1/autorizaciones/actual"): {"404"},
+    ("get", "/v1/perfiles/yo"): {"404"},
+    ("get", "/v1/unidades"): {"404", "503"},
+    ("post", "/v1/asignaciones"): {"404"},
+    ("post", "/v1/solicitudes-apoyo"): {"404"},
+}
+
+
+def _codigos_de_error(metodo: str, ruta: str, operacion: dict) -> set:
+    codigos = set(_ADICIONALES.get((metodo, ruta), ()))
+    if operacion.get("security"):
+        codigos |= {"401", "403"}
+    if ruta.startswith("/v1/interno"):
+        codigos.add("401")
+    if ruta == "/v1/sesiones":
+        codigos |= {"401", "403"}
+    if "{" in ruta:
+        codigos.add("404")
+    if metodo in ("post", "patch") and ruta not in _SIN_409:
+        codigos.add("409")
+    if "422" in operacion["responses"]:
+        codigos.add("422")
+    if metodo == "post" and ruta in _CON_429:
+        codigos.add("429")
+    if (metodo, ruta) in _CON_503:
+        codigos.add("503")
+    return codigos
+
+
+def documentar_errores(app: FastAPI):
+    """Describe en OpenAPI los errores con la forma que de verdad devuelve el servicio."""
+    generar = app.openapi
+
+    def openapi():
+        if app.openapi_schema:
+            return app.openapi_schema
+        esquema = generar()
+        modelos = esquema.setdefault("components", {}).setdefault("schemas", {})
+        modelos.pop("HTTPValidationError", None)
+        modelos.pop("ValidationError", None)
+        modelos["RespuestaError"] = {
+            "type": "object", "title": "RespuestaError", "required": ["error"],
+            "properties": {"error": {
+                "type": "object", "required": ["codigo", "mensaje"],
+                "properties": {
+                    "codigo": {"type": "string", "description": "Estable: la app decide con él.", "example": "NO_ENCONTRADO"},
+                    "mensaje": {"type": "string", "example": "No existe una solicitud con ese id."},
+                    "detalles": {"description": "Información adicional, según el error.", "nullable": True},
+                }}},
+        }
+        for ruta, metodos in esquema["paths"].items():
+            for metodo, operacion in metodos.items():
+                for codigo in sorted(_codigos_de_error(metodo, ruta, operacion)):
+                    operacion["responses"][codigo] = {
+                        "description": _TEXTO_ERROR[codigo],
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RespuestaError"}}},
+                    }
+        return esquema
+
+    app.openapi = openapi
+
+
 def registrar_manejadores(app: FastAPI):
+    documentar_errores(app)
+
     @app.exception_handler(ErrorApi)
     async def _error_api(request: Request, error: ErrorApi):
         return _respuesta_error(error.estado, error.codigo, error.mensaje, error.detalles, error.encabezados)

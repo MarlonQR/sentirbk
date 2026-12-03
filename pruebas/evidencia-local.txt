@@ -1,10 +1,10 @@
-Prueba de integración SENTIR - 2026-12-01T01:45:45Z
+Prueba de integración SENTIR - 2026-12-03T03:56:51Z
 Identidad:  http://127.0.0.1:8001
 Asistencia: http://127.0.0.1:8002
 Personas:   http://127.0.0.1:8003
 Recursos:   http://127.0.0.1:8004
 Alertas:    http://127.0.0.1:8005
-Ejecución:  f26174e3
+Ejecución:  ef576dd6
 
 1. Los servicios responden
   [OK]    Identidad responde
@@ -159,10 +159,10 @@ Ejecución:  f26174e3
 
 14. Alertas: canal, dispositivos y publicación
   [OK]    Alertas responde
-  [OK]    Token falso: el canal cierra con 4401
-  [OK]    Mensaje que no es JSON: 4401
-  [OK]    Un ciudadano no entra al canal: 4403
-  [OK]    Sin mensaje en 5 segundos, el canal se cierra: 4401
+  [OK]    Token falso: error NO_AUTENTICADO
+  [OK]    Mensaje que no es JSON: NO_AUTENTICADO
+  [OK]    Un ciudadano no entra al canal: ROL_NO_PERMITIDO
+  [OK]    Sin mensaje en 5 segundos: NO_AUTENTICADO
   [OK]    ping recibe pong
   [OK]    El operador registra su celular para push: 201
   [OK]    Un ciudadano no registra celulares: 403
